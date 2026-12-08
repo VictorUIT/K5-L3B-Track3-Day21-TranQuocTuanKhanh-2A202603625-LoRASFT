@@ -39,6 +39,7 @@ class Config:
     out: str = "adapters/n21-lora"
     data: str | None = None                # free track: your own dataset (JSONL / hf:…); None = LogiX pool
     mask: str = "last"                     # free track: "last" (one row per assistant turn) | "all-assistant"
+    slim_logits: bool = False              # project only supervised positions onto the vocab (small GPUs); same loss
 
 
 def build_dataset(tok, cfg: Config):
@@ -90,9 +91,28 @@ def build_custom_dataset(tok, cfg: Config):
     return feats, report
 
 
+def slim_loss(outputs, labels, num_items_in_batch=None):
+    """Cross-entropy on the logits of supervised positions only (see Collator(slim=True)).
+
+    Position t predicts token t+1, so the model was asked for logits where labels[:, 1:] != IGNORE, in
+    row-major order; the targets are those same labels in the same order. Sum / num_items_in_batch is
+    exactly what transformers' ForCausalLMLoss computes on the full logits, without the (T × 152k) tensor.
+    """
+    import torch.nn.functional as F
+    tgt = labels[:, 1:]
+    tgt = tgt[tgt != IGNORE].to(outputs.logits.device)
+    logits = outputs.logits.reshape(-1, outputs.logits.shape[-1]).float()
+    loss = F.cross_entropy(logits, tgt, reduction="sum")
+    n = num_items_in_batch if num_items_in_batch is not None else tgt.numel()
+    if hasattr(n, "to"):
+        n = n.to(loss.device)
+    return loss / n
+
+
 class Collator:
-    def __init__(self, pad_id: int):
+    def __init__(self, pad_id: int, slim: bool = False):
         self.pad = pad_id
+        self.slim = slim
 
     def __call__(self, batch):
         import torch
@@ -105,7 +125,12 @@ class Collator:
             ids[i, :L] = torch.tensor(b["input_ids"])
             lab[i, :L] = torch.tensor(b["labels"])
             att[i, :L] = 1
-        return {"input_ids": ids, "labels": lab, "attention_mask": att}
+        out = {"input_ids": ids, "labels": lab, "attention_mask": att}
+        if self.slim:
+            keep = torch.zeros_like(lab, dtype=torch.bool)
+            keep[:, :-1] = lab[:, 1:] != IGNORE      # position t is scored on token t+1
+            out["logits_to_keep"] = keep
+        return out
 
 
 def train(cfg: Config) -> dict:
@@ -156,8 +181,9 @@ def train(cfg: Config) -> dict:
         report_to=[], seed=cfg.seed, bf16=dev.precision == "bf16", fp16=dev.precision == "fp16",
         use_cpu=dev.device == "cpu", remove_unused_columns=False, dataloader_pin_memory=False,
     )
-    trainer = Trainer(model=model, args=args, train_dataset=ds, data_collator=Collator(tok.pad_token_id),
-                      callbacks=[Log()])
+    trainer = Trainer(model=model, args=args, train_dataset=ds,
+                      data_collator=Collator(tok.pad_token_id, slim=cfg.slim_logits),
+                      compute_loss_func=slim_loss if cfg.slim_logits else None, callbacks=[Log()])
     t0 = time.time()
     trainer.train()
     wall = time.time() - t0
