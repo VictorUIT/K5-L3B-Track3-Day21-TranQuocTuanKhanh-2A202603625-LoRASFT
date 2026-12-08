@@ -3,7 +3,7 @@
 Nhóm: Trần Quốc Tuấn Khanh (cá nhân) · Máy: laptop GPU NVIDIA RTX A1000 4 GB (Windows 11), llama.cpp b12977 bản CPU cho bước 4 · Adapter: live do nhóm train
 Đường: LogiX · Model: Qwen3-0.6B
 Repo: K5-L3B-Track3-Day21-TranQuocTuanKhanh-2A202603625-LoRASFT · Thành viên và đóng góp: xem `TEAM.md`
-Link adapter / GGUF: CHƯA UPLOAD (adapter ở `adapters/n21-lora`, GGUF ở `out/n21-*.gguf` trên máy; sẽ thêm link HF/Drive) · Công cụ AI đã dùng: Claude Code (Claude Opus 5.5): cài môi trường, chạy các bước, sửa lỗi bộ nhớ, soạn nháp nhận xét và báo cáo
+Link adapter / GGUF: adapter <https://huggingface.co/Victor9944/lab21-qwen3-0.6b-logix-lora> · GGUF (f16, Q8_0, Q4_K_M) <https://huggingface.co/Victor9944/lab21-qwen3-0.6b-logix-gguf> · Công cụ AI đã dùng: Claude Code (Claude Opus 5.5): cài môi trường, chạy các bước, sửa lỗi bộ nhớ, soạn nháp nhận xét và báo cáo
 
 ## 1 · Mask audit
 Chỉ quyết định cuối của mỗi dòng mang loss: một khối `<tool_call>…</tool_call><|im_end|>`, 37/1194 token (3.1%) ở row mẫu và 3.08% trên toàn bộ 1040 dòng train. System prompt, câu người dùng, tool call ở các lượt trước và mọi `<tool_response>` đều bị loại, vì tool result là lời của database. Train lên nó là dạy model tự bịa observation. Mode `everything` sẽ đặt loss lên cả 1194 token và pha loãng tín hiệu của quyết định.
